@@ -65,3 +65,10 @@ each line `[You]` / `[Them]`.
 VAD, or model config must be re-run against it and the transcript diffed.
 
 Do not report an improvement without a number.
+
+## Resource constraints (CPU-only laptop)
+
+- Always pass `cpu_threads=4` to WhisperModel. Never leave it at the default 0,
+  which grabs every core and starves the meeting Aman is actually in.
+- Delete each WAV once its transcript is written. Audio is 640 MB/hour.
+- Prefer batch transcription over streaming when both would work.

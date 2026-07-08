@@ -3,7 +3,7 @@ import wave
 import numpy as np
 import pyaudiowpatch as pyaudio
 
-RECORD_SECONDS = 10
+RECORD_SECONDS = 30
 OUTPUT_FILE = "probe.wav"
 CHUNK = 1024
 
