@@ -47,3 +47,11 @@ transcription entirely when it's below a speech threshold. The model should
 never see the silence in the first place.
 Same signature as every failure in this project: exit 0, clean output,
 plausible text, wrong. Only ground truth catches it.
+
+## 7. Fixing silence-hallucination changed the real transcript too -- for better and worse
+RMS-gating (0.008) removed all 6 phantom "you" lines AND made my real speech
+more coherent: handed to Whisper as one contiguous run instead of silence-split
+fragments, it transcribed cleaner. But one residual hallucination survived on
+the [Them] track ("Lifting." on a quiet podcast beat) -- gating reduces the
+problem, doesn't eliminate it. A fix with a real tradeoff and a known limit,
+not a clean victory.

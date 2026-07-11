@@ -6,11 +6,18 @@ import threading
 import time
 import wave
 
+import numpy as np
 import pyaudiowpatch as pyaudio
 from faster_whisper import WhisperModel
 
 CHUNK = 1024
 NOTES_DIR = "notes"
+
+# Whisper hallucinates fluent text ("you", "Thanks for watching!") into
+# near-silent audio. Windows below this RMS never reach the model.
+SPEECH_RMS_THRESHOLD = 0.008
+SILENCE_WINDOW_SECONDS = 0.5
+SPEECH_PAD_SECONDS = 0.3
 
 
 def resolve_loopback_device(p):
@@ -100,25 +107,98 @@ class Recorder:
         self.wf.close()
 
 
-def get_audio_duration(path):
-    with wave.open(path, "rb") as wf:
-        return wf.getnframes() / wf.getframerate()
-
-
 def format_timestamp(seconds):
     minutes = int(seconds // 60)
     secs = int(seconds % 60)
     return f"{minutes:02d}:{secs:02d}"
 
 
+def load_wav(wav_path):
+    with wave.open(wav_path, "rb") as wf:
+        channels = wf.getnchannels()
+        rate = wf.getframerate()
+        sampwidth = wf.getsampwidth()
+        raw = wf.readframes(wf.getnframes())
+
+    if sampwidth == 2:
+        samples = np.frombuffer(raw, dtype=np.int16).astype(np.float64) / 32768.0
+    elif sampwidth == 4:
+        samples = np.frombuffer(raw, dtype=np.float32).astype(np.float64)
+    else:
+        raise ValueError(f"Unsupported sample width: {sampwidth}")
+
+    mono = samples.reshape(-1, channels).mean(axis=1)
+    return raw, mono, rate, channels, sampwidth
+
+
+def detect_speech_runs(mono, rate):
+    """Return (start_frame, end_frame) ranges where windowed RMS clears the
+    speech threshold, padded a bit so word edges at the boundary survive."""
+    window_len = max(1, int(SILENCE_WINDOW_SECONDS * rate))
+    pad_frames = int(SPEECH_PAD_SECONDS * rate)
+    num_windows = len(mono) // window_len
+
+    is_speech = [
+        np.sqrt(np.mean(mono[i * window_len:(i + 1) * window_len] ** 2)) >= SPEECH_RMS_THRESHOLD
+        for i in range(num_windows)
+    ]
+
+    runs = []
+    run_start = None
+    for i, speech in enumerate(is_speech):
+        if speech and run_start is None:
+            run_start = i
+        elif not speech and run_start is not None:
+            runs.append((run_start * window_len, i * window_len))
+            run_start = None
+    if run_start is not None:
+        runs.append((run_start * window_len, num_windows * window_len))
+
+    padded = [
+        (max(0, start - pad_frames), min(len(mono), end + pad_frames))
+        for start, end in runs
+    ]
+
+    merged = []
+    for start, end in padded:
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+
+    return merged
+
+
 def transcribe_track(model, wav_path, label):
-    duration = get_audio_duration(wav_path)
-    start = time.perf_counter()
-    segments, _info = model.transcribe(wav_path, condition_on_previous_text=False)
-    entries = [(segment.start, label, segment.text.strip()) for segment in segments]
-    elapsed = time.perf_counter() - start
+    raw, mono, rate, channels, sampwidth = load_wav(wav_path)
+    duration = len(mono) / rate
+    frame_size = channels * sampwidth
+    runs = detect_speech_runs(mono, rate)
+
+    entries = []
+    start_time = time.perf_counter()
+    for run_index, (start_frame, end_frame) in enumerate(runs):
+        run_wav = os.path.join(tempfile.gettempdir(), f"_gate_{label}_{run_index}.wav")
+        with wave.open(run_wav, "wb") as wf:
+            wf.setnchannels(channels)
+            wf.setsampwidth(sampwidth)
+            wf.setframerate(rate)
+            wf.writeframes(raw[start_frame * frame_size:end_frame * frame_size])
+
+        run_offset = start_frame / rate
+        segments, _info = model.transcribe(run_wav, condition_on_previous_text=False)
+        entries.extend(
+            (run_offset + segment.start, label, segment.text.strip())
+            for segment in segments
+        )
+        os.remove(run_wav)
+
+    elapsed = time.perf_counter() - start_time
     rtf = elapsed / duration if duration > 0 else float("nan")
-    print(f"[{label}] duration={duration:.2f}s transcribe={elapsed:.2f}s RTF={rtf:.4f}")
+    print(
+        f"[{label}] duration={duration:.2f}s speech_runs={len(runs)} "
+        f"transcribe={elapsed:.2f}s RTF={rtf:.4f}"
+    )
     return entries
 
 
