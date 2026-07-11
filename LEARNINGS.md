@@ -36,3 +36,14 @@ Same model, same machine, same script:
 A single RTF measurement is nearly meaningless without stating what else
 was running. The tool's real job is transcribing *while* a call runs, so
 the contended number is the honest one -- not the idle benchmark.
+
+## 6. The silence hallucination survived into dual-track
+The [You] mic track was silent between my actual sentences. Whisper filled
+each silent gap with a bare "you" -- a known silence artifact -- roughly
+every 30s. condition_on_previous_text=False prevented the *spiral* (they
+never cascaded) but did nothing about *isolated* hallucination on silence.
+Fix belongs upstream of Whisper: gate each chunk on RMS and skip
+transcription entirely when it's below a speech threshold. The model should
+never see the silence in the first place.
+Same signature as every failure in this project: exit 0, clean output,
+plausible text, wrong. Only ground truth catches it.
