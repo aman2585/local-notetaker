@@ -28,3 +28,11 @@ against ground truth catches it.
 Wrote LEARNINGS.md into notes/, which is gitignored because it holds
 meeting transcripts. `git add .` reported success. The file was never
 tracked. Same failure shape as the rest of this list: the tool said yes.
+
+## 5. RTF is not a fixed number -- it swings 3x with system load
+Same model, same machine, same script:
+  - 8.5-min run, nothing else active:      RTF 0.21
+  - earlier run while fighting a browser:  RTF 0.68
+A single RTF measurement is nearly meaningless without stating what else
+was running. The tool's real job is transcribing *while* a call runs, so
+the contended number is the honest one -- not the idle benchmark.
